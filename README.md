@@ -109,12 +109,23 @@ switching either way.
 The image runs as root, so everything written into the volumes is
 root-owned. The upstream base image runs as UID 1000 — if a future release
 switches this image to non-root, root-owned volumes would block it. Run
-the bundled one-shot helper before the first start of such an image
-(`0:0` switches back to root):
+the one-shot helper before the first start of such an image (`0:0`
+switches back to root).
+
+From a repo clone (works from any subdirectory):
 
 ```bash
 ./scripts/fix-volume-ownership.sh        # chown the five volumes to 1000:1000
 ./scripts/fix-volume-ownership.sh 0:0    # back to root
+```
+
+Compose-only deploys need no clone — run from the directory containing
+your `docker-compose.yml`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmirGHaghighi/openchamber-docker-builder/main/scripts/fix-volume-ownership.sh | sh
+# with an argument (e.g. back to root):
+curl -fsSL https://raw.githubusercontent.com/AmirGHaghighi/openchamber-docker-builder/main/scripts/fix-volume-ownership.sh | sh -s -- 0:0
 ```
 
 The bind-mounted `./workspaces` holds host-side files and is not touched.
