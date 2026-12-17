@@ -70,4 +70,6 @@ if [ ! -f "${SSH_KEY}" ]; then
 fi
 
 # Run as root: agents install packages (uv, gitleaks) at runtime.
-exec openchamber "$@"
+# The upstream base image ships no `openchamber` bin on PATH; the CLI is
+# /home/openchamber/packages/web/build/bin/cli.js, run via bun.
+exec bun /home/openchamber/packages/web/build/bin/cli.js "$@"

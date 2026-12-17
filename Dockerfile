@@ -1,11 +1,16 @@
 # syntax=docker/dockerfile:1
-# Clean-room build. Never FROM a third-party openchamber image.
-# Sources: Node base image + npm registry (@openchamber/web, @opencode/cli) only.
-# Update NODE_IMAGE_DIGEST explicitly when upgrading the base.
-ARG NODE_IMAGE_DIGEST
-FROM node:24-bookworm-slim@${NODE_IMAGE_DIGEST}
+# Based on the official upstream image ghcr.io/openchamber/openchamber
+# (multi-arch; ships non-root). This image deliberately runs as root again
+# (agents install packages at runtime) and adds the agent toolchain on top:
+# gh, docker CLI + compose plugin, and @opencode/cli on PATH.
+# Update OPENCHAMBER_VERSION + UPSTREAM_IMAGE_DIGEST together (upstream-check
+# does both); the digest pins the base like any other base image.
+ARG OPENCHAMBER_VERSION
+ARG UPSTREAM_IMAGE_DIGEST
+FROM ghcr.io/openchamber/openchamber:${OPENCHAMBER_VERSION}@${UPSTREAM_IMAGE_DIGEST}
 
 ARG OPENCHAMBER_VERSION
+ARG UPSTREAM_IMAGE_DIGEST
 ARG OPENCODE_VERSION
 ARG GH_VERSION
 ARG DOCKER_CLI_VERSION
@@ -13,30 +18,33 @@ ARG DOCKER_COMPOSE_VERSION
 ARG BUILDER_VERSION
 
 # Fail fast: versions.env is the single source of truth, passed as build args.
-RUN test -n "${OPENCHAMBER_VERSION:-}" || (echo "error: OPENCHAMBER_VERSION build arg is empty (source versions.env)" >&2; exit 1); \
-    test -n "${OPENCODE_VERSION:-}" || (echo "error: OPENCODE_VERSION build arg is empty (source versions.env)" >&2; exit 1); \
-    test -n "${GH_VERSION:-}" || (echo "error: GH_VERSION build arg is empty (source versions.env)" >&2; exit 1); \
-    test -n "${DOCKER_CLI_VERSION:-}" || (echo "error: DOCKER_CLI_VERSION build arg is empty (source versions.env)" >&2; exit 1); \
-    test -n "${DOCKER_COMPOSE_VERSION:-}" || (echo "error: DOCKER_COMPOSE_VERSION build arg is empty (source versions.env)" >&2; exit 1); \
-    test -n "${BUILDER_VERSION:-}" || (echo "error: BUILDER_VERSION build arg is empty (source versions.env)" >&2; exit 1)
+# NOTE: the old `test -n ... || (echo; exit 1)` pattern does NOT abort — the
+# exit runs in a subshell and the RUN continues. `: "${VAR:?msg}"` aborts the
+# shell (and fails the step) when a build arg is unset or empty.
+RUN : "${OPENCHAMBER_VERSION:?error: OPENCHAMBER_VERSION build arg is empty (source versions.env)}" && \
+    : "${UPSTREAM_IMAGE_DIGEST:?error: UPSTREAM_IMAGE_DIGEST build arg is empty (source versions.env)}" && \
+    : "${OPENCODE_VERSION:?error: OPENCODE_VERSION build arg is empty (source versions.env)}" && \
+    : "${GH_VERSION:?error: GH_VERSION build arg is empty (source versions.env)}" && \
+    : "${DOCKER_CLI_VERSION:?error: DOCKER_CLI_VERSION build arg is empty (source versions.env)}" && \
+    : "${DOCKER_COMPOSE_VERSION:?error: DOCKER_COMPOSE_VERSION build arg is empty (source versions.env)}" && \
+    : "${BUILDER_VERSION:?error: BUILDER_VERSION build arg is empty (source versions.env)}"
 
 LABEL org.opencontainers.image.version=${OPENCHAMBER_VERSION} \
-      builder.version=${BUILDER_VERSION}
+      builder.version=${BUILDER_VERSION} \
+      org.opencontainers.image.base.name=ghcr.io/openchamber/openchamber \
+      org.opencontainers.image.base.digest=${UPSTREAM_IMAGE_DIGEST}
 
-ENV NODE_ENV=production \
-    LANG=C.UTF-8 \
-    HOME=/home/openchamber \
-    NPM_CONFIG_PREFIX=/home/openchamber/.npm-global
-ENV PATH=/home/openchamber/.npm-global/bin:${PATH}
+# Upstream already sets NODE_ENV, LANG, NPM_CONFIG_PREFIX and PATH.
+ENV HOME=/home/openchamber
+
+# Upstream ships USER openchamber (UID 1000). Run as root: agents install
+# packages (uv, gitleaks) at runtime. See README "Security model".
+USER root
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates \
       curl \
-      git \
-      openssh-client \
-      python3 \
     && rm -rf /var/cache/apt/archives/* \
     # GitHub CLI apt repo (amd64-only ceiling; GitHub publishes arm64 too).
     # ponytail: TOFU keyring download; pin keyring hash when supply-chain requires it.
@@ -57,22 +65,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && apt-get update && apt-get install -y --no-install-recommends \
       "docker-ce-cli=5:${DOCKER_CLI_VERSION}*" \
       "docker-compose-plugin=${DOCKER_COMPOSE_VERSION}*" \
-    && rm -rf /var/cache/apt/archives/* \
-    && mkdir -p /home/openchamber/.npm-global /home/openchamber/workspaces
+    && rm -rf /var/cache/apt/archives/*
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
-# Run as root: agents install packages (uv, gitleaks) at runtime.
-WORKDIR /home/openchamber
-
+# @opencode/cli on PATH for agents that invoke `opencode` directly; keeps the
+# independent OPENCODE_VERSION pin. The web app uses its own bundled OpenCode
+# server (upstream behavior, unchanged by the rebase).
 RUN --mount=type=cache,target=/home/openchamber/.npm \
-    npm install -g "@openchamber/web@${OPENCHAMBER_VERSION}" "@opencode/cli@${OPENCODE_VERSION}" \
-    && openchamber --version \
+    npm install -g "@opencode/cli@${OPENCODE_VERSION}" \
     && opencode --version \
     && gh --version \
     && docker --version \
-    && docker compose version
+    && docker compose version \
+    # The upstream image has no `openchamber` bin; the CLI is this file:
+    && bun /home/openchamber/packages/web/build/bin/cli.js --version
 
 EXPOSE 3000
 

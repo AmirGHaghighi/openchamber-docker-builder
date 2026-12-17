@@ -1,9 +1,9 @@
 name: upstream-check
 
-# Checks npm for new @openchamber/web and @opencode/cli releases,
-# GitHub for new cli/cli (gh) releases, Docker Hub for a new
-# node:24-bookworm-slim digest, and download.docker.com for a new
-# docker-ce-cli release.
+# Checks GHCR for a new ghcr.io/openchamber/openchamber tag and its index
+# digest, npm for new @opencode/cli releases, GitHub for new cli/cli (gh)
+# releases, and download.docker.com for new docker-ce-cli /
+# docker-compose-plugin releases.
 # Opens a PR only when an upstream pin actually changed; merging it
 # changes versions.env, which fires docker-publish.
 # Never publishes directly.
@@ -30,16 +30,26 @@ jobs:
               | sed -e 's/^[^=]*=//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
           }
           CURRENT_OC="$(current OPENCHAMBER_VERSION)"
+          CURRENT_IMAGE_DIGEST="$(current UPSTREAM_IMAGE_DIGEST)"
           CURRENT_CODE="$(current OPENCODE_VERSION)"
           CURRENT_GH="$(current GH_VERSION)"
-          CURRENT_NODE="$(current NODE_IMAGE_DIGEST)"
           CURRENT_DOCKER_CLI="$(current DOCKER_CLI_VERSION)"
           CURRENT_DOCKER_COMPOSE="$(current DOCKER_COMPOSE_VERSION)"
           BUILDER_VERSION="$(current BUILDER_VERSION)"
-          LATEST_OC="$(curl -fsSL https://registry.npmjs.org/@openchamber%2Fweb/latest | jq -r .version)"
+          # Upstream image: public GHCR package, anonymous pull token.
+          # Newest pure-semver tag wins (the publisher also floats `latest`).
+          GHCR_TOKEN="$(curl -fsSL 'https://ghcr.io/token?scope=repository:openchamber/openchamber:pull' | jq -r .token)"
+          LATEST_OC="$(curl -fsSL -H "Authorization: Bearer ${GHCR_TOKEN}" \
+            'https://ghcr.io/v2/openchamber/openchamber/tags/list' \
+            | jq -r '.tags[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' | sort -V | tail -n 1)"
+          # Multi-arch index digest for that tag (what versions.env pins).
+          LATEST_IMAGE_DIGEST="$(curl -fsSL -D - -o /dev/null \
+            -H "Authorization: Bearer ${GHCR_TOKEN}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/openchamber/openchamber/manifests/${LATEST_OC}" \
+            | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }')"
           LATEST_CODE="$(curl -fsSL https://registry.npmjs.org/@opencode%2Fcli/latest | jq -r .version)"
           LATEST_GH="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r .tag_name | sed 's/^v//')"
-          LATEST_NODE="$(curl -fsSL https://hub.docker.com/v2/repositories/library/node/tags/24-bookworm-slim | jq -r .digest)"
           LATEST_DOCKER_CLI="$(curl -fsSL https://download.docker.com/linux/debian/dists/bookworm/stable/binary-amd64/Packages \
             | awk '/^Package: docker-ce-cli$/{f=1;next} /^$/{f=0} f && /^Version: /{print}' \
             | sed -E 's/^Version: 5:([0-9]+\.[0-9]+\.[0-9]+).*/\1/' \
@@ -48,8 +58,16 @@ jobs:
             | awk '/^Package: docker-compose-plugin$/{f=1;next} /^$/{f=0} f && /^Version: /{print}' \
             | sed -E 's/^Version: ([0-9]+\.[0-9]+\.[0-9]+).*/\1/' \
             | sort -V | tail -n 1)"
-          if [ -z "$LATEST_OC" ] || [ "$LATEST_OC" = "null" ]; then
-            echo "error: could not resolve latest @openchamber/web version" >&2
+          if [ -z "$LATEST_OC" ]; then
+            echo "error: could not resolve latest openchamber image tag" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$LATEST_OC" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "error: could not resolve latest openchamber image tag (got '${LATEST_OC}')" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$LATEST_IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "error: could not resolve openchamber image digest (got '${LATEST_IMAGE_DIGEST}')" >&2
             exit 1
           fi
           if [ -z "$LATEST_CODE" ] || [ "$LATEST_CODE" = "null" ]; then
@@ -60,27 +78,27 @@ jobs:
             echo "error: could not resolve latest cli/cli version" >&2
             exit 1
           fi
-          if ! printf '%s' "$LATEST_NODE" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-            echo "error: could not resolve latest node:24-bookworm-slim digest (got '${LATEST_NODE}')" >&2
-            exit 1
-          fi
           if ! printf '%s' "$LATEST_DOCKER_CLI" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "error: could not resolve latest docker-ce-cli version (got '${LATEST_DOCKER_CLI}')" >&2
+            echo "error: could not resolve latest docker-ce-cli release (got '${LATEST_DOCKER_CLI}')" >&2
             exit 1
           fi
           if ! printf '%s' "$LATEST_DOCKER_COMPOSE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "error: could not resolve latest docker-compose-plugin version (got '${LATEST_DOCKER_COMPOSE}')" >&2
+            echo "error: could not resolve latest docker-compose-plugin release (got '${LATEST_DOCKER_COMPOSE}')" >&2
             exit 1
           fi
-          echo "openchamber: current=$CURRENT_OC latest=$LATEST_OC"
+          echo "openchamber image: current=$CURRENT_OC latest=$LATEST_OC"
+          echo "image digest: current=$CURRENT_IMAGE_DIGEST latest=$LATEST_IMAGE_DIGEST"
           echo "opencode: current=$CURRENT_CODE latest=$LATEST_CODE"
           echo "gh: current=$CURRENT_GH latest=$LATEST_GH"
-          echo "node digest: current=$CURRENT_NODE latest=$LATEST_NODE"
           echo "docker-ce-cli: current=$CURRENT_DOCKER_CLI latest=$LATEST_DOCKER_CLI"
           echo "docker-compose-plugin: current=$CURRENT_DOCKER_COMPOSE latest=$LATEST_DOCKER_COMPOSE"
           CHANGED=false
           if [ "$LATEST_OC" != "$CURRENT_OC" ]; then
             sed -i -E "s/^(OPENCHAMBER_VERSION[[:space:]]*=[[:space:]]*).*/\1${LATEST_OC}/" versions.env
+            CHANGED=true
+          fi
+          if [ "$LATEST_IMAGE_DIGEST" != "$CURRENT_IMAGE_DIGEST" ]; then
+            sed -i -E "s|^(UPSTREAM_IMAGE_DIGEST[[:space:]]*=[[:space:]]*).*|\1${LATEST_IMAGE_DIGEST}|" versions.env
             CHANGED=true
           fi
           if [ "$LATEST_CODE" != "$CURRENT_CODE" ]; then
@@ -89,10 +107,6 @@ jobs:
           fi
           if [ "$LATEST_GH" != "$CURRENT_GH" ]; then
             sed -i -E "s/^(GH_VERSION[[:space:]]*=[[:space:]]*).*/\1${LATEST_GH}/" versions.env
-            CHANGED=true
-          fi
-          if [ "$LATEST_NODE" != "$CURRENT_NODE" ]; then
-            sed -i -E "s|^(NODE_IMAGE_DIGEST[[:space:]]*=[[:space:]]*).*|\1${LATEST_NODE}|" versions.env
             CHANGED=true
           fi
           if [ "$LATEST_DOCKER_CLI" != "$CURRENT_DOCKER_CLI" ]; then

@@ -5,10 +5,10 @@
 # Reads env (set by the check step, CURRENT_*/LATEST_* per component,
 # BUILDER_VERSION, optional RUN_TIMESTAMP) and provides:
 #   build_pr_title     -> echo: chore: bump upstream (<changed components>)
-#   build_branch_name    -> echo: upstream-<oc>-<code>-gh<gh>-docker<cli>-compose<compose>-node<12hex>
+#   build_branch_name    -> echo: upstream-<oc>-<code>-gh<gh>-docker<cli>-compose<compose>-img<12hex>
 #   build_pr_body      -> stdout: markdown report
 #
-# Node values are full digests (sha256:<64hex>); shortening happens here only.
+# Image digest values are full digests (sha256:<64hex>); shortening happens here only.
 # The branch is a fingerprint of ALL six pins (changed or not), so a
 # compose-only bump can never collide with a still-open PR branch.
 
@@ -34,7 +34,7 @@ build_pr_title() {
   [ "$LATEST_GH" != "$CURRENT_GH" ] && parts+=("gh ${LATEST_GH}")
   [ "$LATEST_DOCKER_CLI" != "$CURRENT_DOCKER_CLI" ] && parts+=("docker-cli ${LATEST_DOCKER_CLI}")
   [ "$LATEST_DOCKER_COMPOSE" != "$CURRENT_DOCKER_COMPOSE" ] && parts+=("compose ${LATEST_DOCKER_COMPOSE}")
-  [ "$LATEST_NODE" != "$CURRENT_NODE" ] && parts+=("node $(short_digest "$LATEST_NODE")")
+  [ "$LATEST_IMAGE_DIGEST" != "$CURRENT_IMAGE_DIGEST" ] && parts+=("image $(short_digest "$LATEST_IMAGE_DIGEST")")
   for p in "${parts[@]}"; do
     if [ -z "$joined" ]; then joined=$p; else joined="$joined, $p"; fi
   done
@@ -42,39 +42,39 @@ build_pr_title() {
 }
 
 build_branch_name() {
-  printf 'upstream-%s-%s-gh%s-docker%s-compose%s-node%s\n' \
+  printf 'upstream-%s-%s-gh%s-docker%s-compose%s-img%s\n' \
     "$LATEST_OC" "$LATEST_CODE" "$LATEST_GH" "$LATEST_DOCKER_CLI" \
-    "$LATEST_DOCKER_COMPOSE" "$(short_digest "$LATEST_NODE")"
+    "$LATEST_DOCKER_COMPOSE" "$(short_digest "$LATEST_IMAGE_DIGEST")"
 }
 
 build_pr_body() {
   local ts="${RUN_TIMESTAMP:-$(date -u '+%Y-%m-%d %H:%M UTC')}"
-  local ch_oc=0 ch_code=0 ch_gh=0 ch_cli=0 ch_compose=0 ch_node=0
+  local ch_oc=0 ch_code=0 ch_gh=0 ch_cli=0 ch_compose=0 ch_img=0
   [ "$LATEST_OC" != "$CURRENT_OC" ] && ch_oc=1
   [ "$LATEST_CODE" != "$CURRENT_CODE" ] && ch_code=1
   [ "$LATEST_GH" != "$CURRENT_GH" ] && ch_gh=1
   [ "$LATEST_DOCKER_CLI" != "$CURRENT_DOCKER_CLI" ] && ch_cli=1
   [ "$LATEST_DOCKER_COMPOSE" != "$CURRENT_DOCKER_COMPOSE" ] && ch_compose=1
-  [ "$LATEST_NODE" != "$CURRENT_NODE" ] && ch_node=1
-  local n=$((ch_oc + ch_code + ch_gh + ch_cli + ch_compose + ch_node))
+  [ "$LATEST_IMAGE_DIGEST" != "$CURRENT_IMAGE_DIGEST" ] && ch_img=1
+  local n=$((ch_oc + ch_code + ch_gh + ch_cli + ch_compose + ch_img))
 
   printf '## Upstream check report\n'
   printf 'Ran %s — %s of 6 pins changed\n' "$ts" "$n"
   printf '| Component | Current | Latest | Release notes |\n'
   printf '|---|---|---|---|\n'
-  _report_row "@openchamber/web" "$CURRENT_OC" "$LATEST_OC" \
-    "https://www.npmjs.com/package/@openchamber/web" "npm" "$ch_oc"
+  _report_row "openchamber (image)" "$CURRENT_OC" "$LATEST_OC" \
+    "https://github.com/openchamber/openchamber/releases" "GitHub" "$ch_oc"
+  _report_row "upstream image digest" "\`$(short_digest "$CURRENT_IMAGE_DIGEST")\`" "\`$(short_digest "$LATEST_IMAGE_DIGEST")\`" \
+    "https://ghcr.io/openchamber/openchamber" "GHCR" "$ch_img"
   _report_row "@opencode/cli" "$CURRENT_CODE" "$LATEST_CODE" \
     "https://www.npmjs.com/package/@opencode/cli" "npm" "$ch_code"
   _report_row "gh" "$CURRENT_GH" "$LATEST_GH" \
     "https://github.com/cli/cli/releases" "GitHub" "$ch_gh"
-  _report_row "node (24-bookworm-slim)" "\`$(short_digest "$CURRENT_NODE")\`" "\`$(short_digest "$LATEST_NODE")\`" \
-    "https://hub.docker.com/r/library/node/tags/24-bookworm-slim" "Docker Hub" "$ch_node"
   _report_row "docker-ce-cli" "$CURRENT_DOCKER_CLI" "$LATEST_DOCKER_CLI" \
     "https://github.com/moby/moby/releases" "GitHub" "$ch_cli"
   _report_row "docker-compose-plugin" "$CURRENT_DOCKER_COMPOSE" "$LATEST_DOCKER_COMPOSE" \
     "https://github.com/docker/compose/releases" "GitHub" "$ch_compose"
-  printf 'Node base digest: `%s`\n' "$LATEST_NODE"
+  printf 'Upstream image digest: `%s`\n' "$LATEST_IMAGE_DIGEST"
   printf '**On merge:** docker-publish pushes `ghcr.io/amirghaghighi/openchamber` tags `latest`, `%s`, `%s-%s`, `%s-%s-%s` (cosign-signed). Close to skip.\n' \
     "$LATEST_OC" "$LATEST_OC" "$LATEST_CODE" "$LATEST_OC" "$LATEST_CODE" "$BUILDER_VERSION"
 }

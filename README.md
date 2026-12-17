@@ -3,8 +3,12 @@
 Production-ready Docker image bundling [OpenChamber](https://github.com/openchamber/openchamber)
 (web UI) and [OpenCode](https://github.com/sst/opencode) (coding agent), published to GHCR.
 
-Clean-room build: sources are the Node base image plus the npm registry only.
-This image never uses `FROM` on third-party openchamber images.
+Based on the official upstream image `ghcr.io/openchamber/openchamber`
+(digest-pinned), with the agent toolchain added on top: GitHub CLI, Docker
+CLI + compose plugin, and the `@opencode/cli` package. The upstream image
+ships multi-arch and non-root; this image builds amd64-only and runs as
+root (see [Security model](#security-model) and
+[Volume ownership](#volume-ownership)).
 
 ## Quickstart
 
@@ -13,7 +17,7 @@ docker run -d --name openchamber -p 3000:3000 \
   -e OPENCHAMBER_UI_PASSWORD="$(openssl rand -base64 24)" \
   -v openchamber-home:/home/openchamber \
   -v ./workspaces:/home/openchamber/workspaces \
-  ghcr.io/amirghaghighi/openchamber:2.2.0-2.0.25-0.0.1
+  ghcr.io/amirghaghighi/openchamber:2.10.2-2.6.0-0.1.0
 ```
 
 Open http://localhost:3000 and sign in with the password. Health: `/health`.
@@ -88,7 +92,10 @@ the server runs as root.
 ## Security model
 
 The server runs as root inside the container so agents can install
-packages at runtime (`uv`, `gitleaks`) without image bloat.
+packages at runtime (`uv`, `gitleaks`) without image bloat. The upstream
+base image ships non-root (UID 1000); this image deliberately sets
+`USER root` back. See [Volume ownership](#volume-ownership) before
+switching either way.
 
 > [!WARNING]
 > Root in container + `/var/run/docker.sock` mount = root on the host.
@@ -96,6 +103,23 @@ packages at runtime (`uv`, `gitleaks`) without image bloat.
 > mount any host path, and take over the host. Only enable the socket
 > mount on a trusted single-user host, keep `OPENCHAMBER_UI_PASSWORD`
 > strong, and never expose the UI to untrusted networks while mounted.
+
+## Volume ownership
+
+The image runs as root, so everything written into the volumes is
+root-owned. The upstream base image runs as UID 1000 — if a future release
+switches this image to non-root, root-owned volumes would block it. Run
+the bundled one-shot helper before the first start of such an image
+(`0:0` switches back to root):
+
+```bash
+./scripts/fix-volume-ownership.sh        # chown the five volumes to 1000:1000
+./scripts/fix-volume-ownership.sh 0:0    # back to root
+```
+
+The bind-mounted `./workspaces` holds host-side files and is not touched.
+Volumes created by the upstream image (UID 1000) are harmless while this
+image stays root.
 
 ## Volumes
 
@@ -110,10 +134,12 @@ packages at runtime (`uv`, `gitleaks`) without image bloat.
 
 ## Versions
 
-Pinned in `versions.env` (single source of truth): `OPENCHAMBER_VERSION`,
-`OPENCODE_VERSION`, `GH_VERSION`, `DOCKER_CLI_VERSION`, `DOCKER_COMPOSE_VERSION`, `NODE_IMAGE_DIGEST`, `BUILDER_VERSION`. The
-image is amd64-only; the GitHub CLI apt source is pinned to `arch=amd64`. No
-arm64 build until a later change restores it.
+Pinned in `versions.env` (single source of truth): `OPENCHAMBER_VERSION`
+(the upstream image tag), `UPSTREAM_IMAGE_DIGEST` (that tag's multi-arch
+index digest), `OPENCODE_VERSION`, `GH_VERSION`, `DOCKER_CLI_VERSION`,
+`DOCKER_COMPOSE_VERSION`, `BUILDER_VERSION`. The image is amd64-only; the
+GitHub CLI and Docker apt sources are pinned to `arch=amd64`. An arm64
+build is a planned follow-up — the upstream base is already multi-arch.
 
 - Upstream bump: edit the upstream pin(s) only.
 - Builder/infra change: bump `BUILDER_VERSION` only.
@@ -123,7 +149,7 @@ arm64 build until a later change restores it.
 ```bash
 set -a; . ./versions.env; set +a
 docker build \
-  --build-arg NODE_IMAGE_DIGEST="$NODE_IMAGE_DIGEST" \
+  --build-arg UPSTREAM_IMAGE_DIGEST="$UPSTREAM_IMAGE_DIGEST" \
   --build-arg OPENCHAMBER_VERSION="$OPENCHAMBER_VERSION" \
   --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
   --build-arg GH_VERSION="$GH_VERSION" \
@@ -139,10 +165,11 @@ provenance attestation.
 
 Infra-only fixes (Dockerfile, entrypoint, workflows) get a no-push
 validation build via `docker-validate`. A daily `upstream-check` workflow
-queries npm for new `@openchamber/web` / `@opencode/cli` releases, GitHub
-for new `cli/cli` releases, Docker Hub for a new `node:24-bookworm-slim`
-digest, and download.docker.com for a new `docker-ce-cli` release, and
-opens a bump PR only when a pin actually changed; merging it publishes.
+queries GHCR for a new `ghcr.io/openchamber/openchamber` tag + index
+digest, npm for new `@opencode/cli` releases, GitHub for new `cli/cli`
+releases, and download.docker.com for new `docker-ce-cli` /
+`docker-compose-plugin` releases, and opens a bump PR only when a pin
+actually changed; merging it publishes.
 Quiet days produce no PR. Dependabot covers GitHub Action pins only
 (`github-actions` ecosystem, weekly grouped); image pins stay on
 `upstream-check` since Dependabot cannot parse `versions.env`.
