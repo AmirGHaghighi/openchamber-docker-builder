@@ -66,6 +66,7 @@ up with plain file copy.
 | Variable | Required | Purpose |
 |---|---|---|
 | `OPENCHAMBER_UI_PASSWORD` | yes (server) | Browser UI password |
+| `OPENCHAMBER_UI_PASSWORD_FILE` | no | Read-only file-mount alternative to the env password (see `docker-compose.yml`); wins over `OPENCHAMBER_UI_PASSWORD`. |
 | `OPENCHAMBER_PORT` | no | Entrypoint env (repo-local): translated to `--port` by `docker-entrypoint.sh`. Explicit `--port` flag wins. Upstream has no port env. |
 | `OPENCHAMBER_HOST` | no | Upstream env: bind address (bare IP). Explicit `--host` wins. Entrypoint defaults empty to `0.0.0.0` (upstream default `127.0.0.1` would block mapped ports). |
 | `OPENCHAMBER_LAN_URL` | LAN pairing | Address pairing links offer, e.g. `http://192.168.1.20:3000` |
@@ -73,6 +74,7 @@ up with plain file copy.
 | `OPENCODE_HOST` + `OPENCODE_SKIP_START=true` | no | Use an external OpenCode server instead of the managed one |
 | `OPENCODE_PORT` | no | Port of external OpenCode server |
 | `GH_TOKEN` | no | GitHub CLI auth (runtime only, never baked into the image). Warning: available to every `gh` call in the container — use a minimally-scoped token. |
+| `OPENCHAMBER_TUNNEL_*` | no | Tunnel via the bundled cloudflared (provider, mode, hostname, token, config — see `.env.example`). |
 | `UI_PASSWORD` | no | Legacy alias of `OPENCHAMBER_UI_PASSWORD` |
 
 Port/host can be overridden per run: `docker run ... <image> serve --foreground --host 0.0.0.0 --port 8080`.

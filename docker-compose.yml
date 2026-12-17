@@ -17,6 +17,21 @@ services:
       - opencode-config:/home/openchamber/.config/opencode
       - ssh-keys:/home/openchamber/.ssh
       - ./workspaces:/home/openchamber/workspaces
+      # File-based UI auth (upstream option): keep the password under
+      # ./data/secrets (Git- and build-context-ignored). On the Docker host:
+      #   mkdir -p data/secrets
+      #   printf '%s' "$(openssl rand -base64 24)" > data/secrets/openchamber_ui_password
+      #   chmod 0400 data/secrets/openchamber_ui_password
+      # Then uncomment this read-only bind mount, comment out the required
+      # OPENCHAMBER_UI_PASSWORD line below, and set OPENCHAMBER_UI_PASSWORD_FILE.
+      # This image runs as root, so no chown is needed (upstream's non-root
+      # image requires chown 1000:1000 there).
+      # - type: bind
+      #   source: ./data/secrets/openchamber_ui_password
+      #   target: /run/secrets/openchamber_ui_password
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
       # Opt-in Docker socket: lets agents run ephemeral test containers
       # (e.g. docker run python:...). Socket = host root: only enable on a
       # trusted single-user host.
@@ -26,6 +41,11 @@ services:
       # Set this before starting, for example:
       #   OPENCHAMBER_UI_PASSWORD="$(openssl rand -base64 24)" docker compose up -d
       OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD:?Set OPENCHAMBER_UI_PASSWORD before exposing OpenChamber through Docker}
+      # File-based UI auth (optional): with the read-only mount above, remove
+      # the required variable line above and uncomment this. The file wins over
+      # OPENCHAMBER_UI_PASSWORD (and the legacy UI_PASSWORD alias); a blank or
+      # unreadable file stops startup.
+      # OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
       # Optional: LAN address pairing links offer (empty = upstream default).
       OPENCHAMBER_LAN_URL: ${OPENCHAMBER_LAN_URL:-}
       # Entrypoint env (repo-local): translated to --port by docker-entrypoint.sh.
@@ -39,6 +59,12 @@ services:
       GH_TOKEN: ${GH_TOKEN:-}
     # OPENCODE_HOST: http://host.docker.internal:4096  # use external OpenCode server
     # OPENCODE_SKIP_START: true  # with OPENCODE_HOST, skip managed OpenCode
+    # Tunnel (cloudflared is bundled in the image):
+    # OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
+    # OPENCHAMBER_TUNNEL_MODE: quick  # quick | managed-remote | managed-local
+    # OPENCHAMBER_TUNNEL_HOSTNAME: app.example.com  # required for managed-remote
+    # OPENCHAMBER_TUNNEL_TOKEN: your_cloudflare_token  # required for managed-remote
+    # OPENCHAMBER_TUNNEL_CONFIG: /home/openchamber/.cloudflared/config.yml  # optional for managed-local
     restart: unless-stopped
 
 volumes:

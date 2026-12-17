@@ -12,9 +12,13 @@ case "${1:-serve}" in
       OPENCHAMBER_UI_PASSWORD="$UI_PASSWORD"
       export OPENCHAMBER_UI_PASSWORD
     fi
-    if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
+    # The password may come from the env (or the legacy UI_PASSWORD alias) or
+    # from a read-only file mount (OPENCHAMBER_UI_PASSWORD_FILE); the app
+    # validates the file at startup (blank/unreadable stops it).
+    if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ -z "${OPENCHAMBER_UI_PASSWORD_FILE:-}" ]; then
       echo "[entrypoint] error: OPENCHAMBER_UI_PASSWORD is not set." >&2
       echo "[entrypoint] Example: OPENCHAMBER_UI_PASSWORD=\"\$(openssl rand -base64 24)\" docker compose up -d" >&2
+      echo "[entrypoint] Or set OPENCHAMBER_UI_PASSWORD_FILE with a read-only file mount (see docker-compose.yml)." >&2
       exit 1
     fi
     # Entrypoint envs: upstream has no port env, so OPENCHAMBER_PORT is
