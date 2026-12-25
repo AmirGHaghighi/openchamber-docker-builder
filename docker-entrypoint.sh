@@ -73,7 +73,7 @@ if [ ! -f "${SSH_KEY}" ]; then
     || echo "[entrypoint] warning: SSH key generation failed, continuing" >&2
 fi
 
-# Run as root: agents install packages (uv, gitleaks) at runtime.
+# Run as root: agents install packages (gitleaks) at runtime.
 # The upstream base image ships no `openchamber` bin on PATH; the CLI is
 # /home/openchamber/packages/web/build/bin/cli.js, run via bun.
 exec bun /home/openchamber/packages/web/build/bin/cli.js "$@"
