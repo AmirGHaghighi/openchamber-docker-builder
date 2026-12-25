@@ -2,11 +2,14 @@
 # Based on the official upstream image ghcr.io/openchamber/openchamber
 # (multi-arch; ships non-root). This image deliberately runs as root again
 # (agents install packages at runtime) and adds the agent toolchain on top:
-# gh, docker CLI + compose plugin, and @opencode/cli on PATH.
+# gh, docker CLI + compose plugin, uv/uvx, and @opencode/cli on PATH.
 # Update OPENCHAMBER_VERSION + UPSTREAM_IMAGE_DIGEST together (upstream-check
 # does both); the digest pins the base like any other base image.
 ARG OPENCHAMBER_VERSION
 ARG UPSTREAM_IMAGE_DIGEST
+ARG UV_VERSION
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+
 FROM ghcr.io/openchamber/openchamber:${OPENCHAMBER_VERSION}@${UPSTREAM_IMAGE_DIGEST}
 
 ARG OPENCHAMBER_VERSION
@@ -15,6 +18,7 @@ ARG OPENCODE_VERSION
 ARG GH_VERSION
 ARG DOCKER_CLI_VERSION
 ARG DOCKER_COMPOSE_VERSION
+ARG UV_VERSION
 ARG BUILDER_VERSION
 
 # Fail fast: versions.env is the single source of truth, passed as build args.
@@ -27,6 +31,7 @@ RUN : "${OPENCHAMBER_VERSION:?error: OPENCHAMBER_VERSION build arg is empty (sou
     : "${GH_VERSION:?error: GH_VERSION build arg is empty (source versions.env)}" && \
     : "${DOCKER_CLI_VERSION:?error: DOCKER_CLI_VERSION build arg is empty (source versions.env)}" && \
     : "${DOCKER_COMPOSE_VERSION:?error: DOCKER_COMPOSE_VERSION build arg is empty (source versions.env)}" && \
+    : "${UV_VERSION:?error: UV_VERSION build arg is empty (source versions.env)}" && \
     : "${BUILDER_VERSION:?error: BUILDER_VERSION build arg is empty (source versions.env)}"
 
 LABEL org.opencontainers.image.version=${OPENCHAMBER_VERSION} \
@@ -38,7 +43,7 @@ LABEL org.opencontainers.image.version=${OPENCHAMBER_VERSION} \
 ENV HOME=/home/openchamber
 
 # Upstream ships USER openchamber (UID 1000). Run as root: agents install
-# packages (uv, gitleaks) at runtime. See README "Security model".
+# packages (gitleaks) at runtime. See README "Security model".
 USER root
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -67,6 +72,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       "docker-compose-plugin=${DOCKER_COMPOSE_VERSION}*" \
     && rm -rf /var/cache/apt/archives/*
 
+# uv/uvx binaries from the pinned official image (UV_VERSION).
+COPY --from=uv /uv /uvx /usr/local/bin/
+
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
@@ -79,6 +87,8 @@ RUN --mount=type=cache,target=/home/openchamber/.npm \
     && gh --version \
     && docker --version \
     && docker compose version \
+    && uv --version \
+    && uvx --version \
     # The upstream image has no `openchamber` bin; the CLI is this file:
     && bun /home/openchamber/packages/web/build/bin/cli.js --version
 

@@ -5,7 +5,7 @@ Production-ready Docker image bundling [OpenChamber](https://github.com/opencham
 
 Based on the official upstream image `ghcr.io/openchamber/openchamber`
 (digest-pinned), with the agent toolchain added on top: GitHub CLI, Docker
-CLI + compose plugin, and the `@opencode/cli` package. The upstream image
+CLI + compose plugin, the `@opencode/cli` package, and `uv`/`uvx`. The upstream image
 ships multi-arch and non-root; this image builds amd64-only and runs as
 root (see [Security model](#security-model) and
 [Volume ownership](#volume-ownership)).
@@ -94,7 +94,7 @@ the server runs as root.
 ## Security model
 
 The server runs as root inside the container so agents can install
-packages at runtime (`uv`, `gitleaks`) without image bloat. The upstream
+packages at runtime (`gitleaks`) without image bloat. The upstream
 base image ships non-root (UID 1000); this image deliberately sets
 `USER root` back. See [Volume ownership](#volume-ownership) before
 switching either way.
@@ -150,7 +150,7 @@ image stays root.
 Pinned in `versions.env` (single source of truth): `OPENCHAMBER_VERSION`
 (the upstream image tag), `UPSTREAM_IMAGE_DIGEST` (that tag's multi-arch
 index digest), `OPENCODE_VERSION`, `GH_VERSION`, `DOCKER_CLI_VERSION`,
-`DOCKER_COMPOSE_VERSION`, `BUILDER_VERSION`. The image is amd64-only; the
+`DOCKER_COMPOSE_VERSION`, `UV_VERSION`, `BUILDER_VERSION`. The image is amd64-only; the
 GitHub CLI and Docker apt sources are pinned to `arch=amd64`. An arm64
 build is a planned follow-up — the upstream base is already multi-arch.
 
@@ -166,6 +166,7 @@ docker build \
   --build-arg OPENCHAMBER_VERSION="$OPENCHAMBER_VERSION" \
   --build-arg OPENCODE_VERSION="$OPENCODE_VERSION" \
   --build-arg GH_VERSION="$GH_VERSION" \
+  --build-arg UV_VERSION="$UV_VERSION" \
   --build-arg BUILDER_VERSION="$BUILDER_VERSION" \
   -t openchamber:dev .
 ```
@@ -180,7 +181,8 @@ Infra-only fixes (Dockerfile, entrypoint, workflows) get a no-push
 validation build via `docker-validate`. A daily `upstream-check` workflow
 queries GHCR for a new `ghcr.io/openchamber/openchamber` tag + index
 digest, npm for new `@opencode/cli` releases, GitHub for new `cli/cli`
-releases, and download.docker.com for new `docker-ce-cli` /
+releases, GitHub for new `astral-sh/uv` releases, and download.docker.com
+for new `docker-ce-cli` /
 `docker-compose-plugin` releases, and opens a bump PR only when a pin
 actually changed; merging it publishes.
 Quiet days produce no PR. Dependabot covers GitHub Action pins only

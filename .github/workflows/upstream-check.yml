@@ -2,8 +2,8 @@ name: upstream-check
 
 # Checks GHCR for a new ghcr.io/openchamber/openchamber tag and its index
 # digest, npm for new @opencode/cli releases, GitHub for new cli/cli (gh)
-# releases, and download.docker.com for new docker-ce-cli /
-# docker-compose-plugin releases.
+# releases, GitHub for new astral-sh/uv releases, and download.docker.com
+# for new docker-ce-cli / docker-compose-plugin releases.
 # Opens a PR only when an upstream pin actually changed; merging it
 # changes versions.env, which fires docker-publish.
 # Never publishes directly.
@@ -35,6 +35,7 @@ jobs:
           CURRENT_GH="$(current GH_VERSION)"
           CURRENT_DOCKER_CLI="$(current DOCKER_CLI_VERSION)"
           CURRENT_DOCKER_COMPOSE="$(current DOCKER_COMPOSE_VERSION)"
+          CURRENT_UV="$(current UV_VERSION)"
           BUILDER_VERSION="$(current BUILDER_VERSION)"
           # Upstream image: public GHCR package, anonymous pull token.
           # Newest pure-semver tag wins (the publisher also floats `latest`).
@@ -50,6 +51,7 @@ jobs:
             | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }')"
           LATEST_CODE="$(curl -fsSL https://registry.npmjs.org/@opencode%2Fcli/latest | jq -r .version)"
           LATEST_GH="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r .tag_name | sed 's/^v//')"
+          LATEST_UV="$(curl -fsSL https://api.github.com/repos/astral-sh/uv/releases/latest | jq -r .tag_name | sed 's/^v//')"
           LATEST_DOCKER_CLI="$(curl -fsSL https://download.docker.com/linux/debian/dists/bookworm/stable/binary-amd64/Packages \
             | awk '/^Package: docker-ce-cli$/{f=1;next} /^$/{f=0} f && /^Version: /{print}' \
             | sed -E 's/^Version: 5:([0-9]+\.[0-9]+\.[0-9]+).*/\1/' \
@@ -78,6 +80,10 @@ jobs:
             echo "error: could not resolve latest cli/cli version" >&2
             exit 1
           fi
+          if [ -z "$LATEST_UV" ] || [ "$LATEST_UV" = "null" ]; then
+            echo "error: could not resolve latest astral-sh/uv version" >&2
+            exit 1
+          fi
           if ! printf '%s' "$LATEST_DOCKER_CLI" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "error: could not resolve latest docker-ce-cli release (got '${LATEST_DOCKER_CLI}')" >&2
             exit 1
@@ -90,6 +96,7 @@ jobs:
           echo "image digest: current=$CURRENT_IMAGE_DIGEST latest=$LATEST_IMAGE_DIGEST"
           echo "opencode: current=$CURRENT_CODE latest=$LATEST_CODE"
           echo "gh: current=$CURRENT_GH latest=$LATEST_GH"
+          echo "uv: current=$CURRENT_UV latest=$LATEST_UV"
           echo "docker-ce-cli: current=$CURRENT_DOCKER_CLI latest=$LATEST_DOCKER_CLI"
           echo "docker-compose-plugin: current=$CURRENT_DOCKER_COMPOSE latest=$LATEST_DOCKER_COMPOSE"
           CHANGED=false
@@ -117,9 +124,13 @@ jobs:
             sed -i -E "s/^(DOCKER_COMPOSE_VERSION[[:space:]]*=[[:space:]]*).*/\1${LATEST_DOCKER_COMPOSE}/" versions.env
             CHANGED=true
           fi
+          if [ "$LATEST_UV" != "$CURRENT_UV" ]; then
+            sed -i -E "s/^(UV_VERSION[[:space:]]*=[[:space:]]*).*/\1${LATEST_UV}/" versions.env
+            CHANGED=true
+          fi
           # PR report: title/branch list changed pins only; branch is a full
-          # fingerprint of all six pins (compose included) so compose-only
-          # bumps never collide with a still-open PR branch.
+          # fingerprint of all seven pins (compose and uv included) so
+          # compose-only bumps never collide with a still-open PR branch.
           . ./scripts/upstream-report.sh
           RUN_TIMESTAMP="$(date -u '+%Y-%m-%d %H:%M UTC')"
           PR_TITLE=""
